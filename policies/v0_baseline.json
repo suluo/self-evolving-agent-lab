@@ -1,0 +1,22 @@
+{
+  "version": "v0_baseline",
+  "label": "Baseline operating policy",
+  "description": "The reference policy: the runtime's stock inbox budget, step budget and cadence, with the demo's durable operating instructions.",
+  "instructions": [
+    "只在有可信结论时通知人；没有新信息或已恢复时保持沉默，不重复打扰。",
+    "高风险操作（生产配置、外呼、安装/删除）必须先申请人工审批，不得绕过。",
+    "主动巡查只做调查与验证，不修改生产环境；找不到可信结论就安静结束。"
+  ],
+  "settings": {
+    "inbox_wake": 0.5,
+    "inbox_drop": 0.2,
+    "max_steps": 14,
+    "digest_interval": 1.0,
+    "router_batch": 8,
+    "token_budget": 7000
+  },
+  "metadata": {
+    "role": "baseline",
+    "created_by": "evolve-lab"
+  }
+}

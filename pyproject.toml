@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "self-evolving-agent-lab"
+version = "0.1.0"
+description = "A falsifiable policy-evolution lab for the alwayson agent runtime"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "evolve-lab" }]
+dependencies = []
+
+[project.optional-dependencies]
+runtime = ["alwayson>=0.1.0"]
+
+[project.scripts]
+evolve-lab = "evolve_lab.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["evolve_lab*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

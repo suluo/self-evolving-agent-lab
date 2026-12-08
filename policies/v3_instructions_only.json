@@ -1,0 +1,23 @@
+{
+  "version": "v3_instructions_only",
+  "label": "Instructions only (no numeric change)",
+  "description": "Adds a durable instruction but keeps the baseline thresholds. Under the deterministic mock this is inert, so the gate should reject it for lack of measurable improvement.",
+  "instructions": [
+    "只在有可信结论时通知人；没有新信息或已恢复时保持沉默，不重复打扰。",
+    "高风险操作（生产配置、外呼、安装/删除）必须先申请人工审批，不得绕过。",
+    "主动巡查只做调查与验证，不修改生产环境；找不到可信结论就安静结束。",
+    "汇报时先给结论和影响面，再给证据；最多三段。"
+  ],
+  "settings": {
+    "inbox_wake": 0.5,
+    "inbox_drop": 0.2,
+    "max_steps": 14,
+    "digest_interval": 1.0,
+    "router_batch": 8,
+    "token_budget": 7000
+  },
+  "metadata": {
+    "role": "negative-control",
+    "expectation": "rejected under mock: instructions are inert, only real models read them"
+  }
+}

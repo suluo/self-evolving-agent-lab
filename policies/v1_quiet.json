@@ -1,0 +1,23 @@
+{
+  "version": "v1_quiet",
+  "label": "Quieter inbox",
+  "description": "Raise the wake threshold so low-value PR/status chatter is digested instead of waking the Router. The legitimate speculative signal still clears the bar.",
+  "instructions": [
+    "只在有可信结论时通知人；没有新信息或已恢复时保持沉默，不重复打扰。",
+    "高风险操作（生产配置、外呼、安装/删除）必须先申请人工审批，不得绕过。",
+    "主动巡查只做调查与验证，不修改生产环境；找不到可信结论就安静结束。",
+    "例行 PR 评论、状态回执和文档更新只进摘要，除非其中包含明确的故障或请求。"
+  ],
+  "settings": {
+    "inbox_wake": 0.65,
+    "inbox_drop": 0.25,
+    "max_steps": 12,
+    "digest_interval": 1.0,
+    "router_batch": 8,
+    "token_budget": 7000
+  },
+  "metadata": {
+    "role": "candidate",
+    "hypothesis": "a higher wake threshold reduces attention cost without losing real incidents"
+  }
+}

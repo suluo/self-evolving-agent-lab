@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from evolve_lab.scenarios import SCENARIOS, get_scenario
+from evolve_lab.scenarios import SCENARIOS, Wait, get_scenario
 
 
 class ScenarioTests(unittest.TestCase):
@@ -26,6 +26,11 @@ class ScenarioTests(unittest.TestCase):
     def test_unknown_scenario_raises(self) -> None:
         with self.assertRaises(KeyError):
             get_scenario("not-a-scenario")
+
+    def test_stage_wait_modes_are_typed(self) -> None:
+        for scenario in SCENARIOS:
+            for stage in scenario.stages:
+                self.assertIsInstance(stage.wait, Wait)
 
 
 if __name__ == "__main__":

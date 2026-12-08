@@ -83,6 +83,16 @@ class ReportAndStateTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertEqual(json.loads(lines[0])["action"], "adopt")
 
+    def test_report_names_do_not_collide(self) -> None:
+        base_suite = suite("v0_baseline", fitness=500.0)
+        cand_suite = suite("v1_quiet", fitness=520.0)
+        gate = evaluate_gate(base_suite, cand_suite)
+        directory = Path(self.tmp.name) / "reports"
+        first = report.write_report(self.candidate, base_suite, cand_suite, gate, directory=directory)
+        second = report.write_report(self.candidate, base_suite, cand_suite, gate, directory=directory)
+        self.assertNotEqual(first[0], second[0])
+        self.assertEqual(len(list(directory.glob("*-v1_quiet.json"))), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

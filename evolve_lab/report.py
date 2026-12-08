@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from uuid import uuid4
 from typing import Any
 
 from . import paths
@@ -108,7 +109,7 @@ def write_report(
     target.mkdir(parents=True, exist_ok=True)
     generated_at = now_iso()
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    stem = f"{stamp}-{policy.version}"
+    stem = f"{stamp}-{uuid4().hex[:6]}-{policy.version}"
 
     payload = {
         "generated_at": generated_at,

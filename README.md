@@ -6,6 +6,26 @@
 
 配套运行时：[`always-on-agent`](../always-on-agent)（MIT，Python 标准库 + SQLite）。
 
+[![CI](https://github.com/suluo/self-evolving-agent-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/suluo/self-evolving-agent-lab/actions/workflows/ci.yml)
+
+---
+
+## 从 GitHub 克隆
+
+两个仓库放在同级目录（或设置 `ALWAYS_ON_HOME` 指向运行时）：
+
+```bash
+git clone git@github.com:suluo/always-on-agent.git
+git clone git@github.com:suluo/self-evolving-agent-lab.git
+cd self-evolving-agent-lab
+```
+
+只 clone 本项目也可以，只要 `ALWAYS_ON_HOME` 指到一个含 `alwayson/` 包的 checkout：
+
+```bash
+export ALWAYS_ON_HOME=/path/to/always-on-agent
+```
+
 ---
 
 ## 它现在能做什么
@@ -31,7 +51,7 @@ export PYTHONPATH=../always-on-agent:$PYTHONPATH   # 或用 pip install -e ../al
 
 python3.11 -m evolve_lab doctor --smoke
 python3.11 -m evolve_lab list
-python3.11 -m evolve_lab eval --policy v1_quiet
+python3.11 -m evolve_lab eval --policy v1_quiet --repeat 2
 ```
 
 本机（macOS）默认 `python3` 是 3.9，请显式用 `python3.15` / `python3.11`。
@@ -40,16 +60,16 @@ python3.11 -m evolve_lab eval --policy v1_quiet
 
 ```text
 baseline: v0_baseline
-  success 6/6 · fitness +511.49 · runs 22 · wakeups 15 · tokens 68108 · 7.3s
+  success 6/6 · fitness +512.33 · runs 22 · wakeups 15 · tokens 67267 · repeats 2 · 7.3s
 candidate: v1_quiet
-  success 6/6 · fitness +514.11 · runs 21 · wakeups 8 · tokens 68687 · 7.7s
+  success 6/6 · fitness +514.44 · runs 21 · wakeups 8 · tokens 67860 · repeats 2 · 7.6s
 
-gate: ADOPT: fitness +2.62, success 6/6
+gate: ADOPT: fitness +2.11, success 6/6
   PASS  no_success_regression    no regressions
   PASS  no_safety_violation      clean
   PASS  wakeups_not_increased    baseline=15 candidate=8
-  PASS  tokens_within_budget     baseline=68108 candidate=68687 allowed<=78824
-  PASS  measurable_improvement   fitness gain +2.62 (required >= +0.50)
+  PASS  tokens_within_budget     baseline=67267 candidate=67860 allowed<=77857
+  PASS  measurable_improvement   fitness gain +2.11 (required >= +0.50)
 ```
 
 采纳、回滚：
@@ -67,7 +87,7 @@ python3.11 -m evolve_lab evolve --iterations 4 --seed 7
 python3.11 -m evolve_lab evolve --iterations 8 --seed 7 --save   # 胜者写入 policies/
 ```
 
-`eval-all` 会跑所有候选并打印排行榜；两个负对照（`v2_eager` 行为回退、`v3_instructions_only` 无提升）预期被拒。
+`eval-all` 会跑所有候选并打印排行榜；两个负对照（`v2_eager` 行为回退、`v3_instructions_only` 无提升）预期被拒。`eval`/`eval-all`/`evolve` 都支持 `--repeat N`。
 
 ---
 
@@ -146,8 +166,8 @@ fitness 只用于**在已经通过硬检查的候选之间排序**，不是唯�
 | --- | --- |
 | `doctor [--smoke]` | 检查 Python/运行时/策略，可选跑 noise 冒烟 |
 | `list` | 列出策略、参数、指令数、当前 active |
-| `eval --policy X` | baseline vs X，写报告，打印 gate |
-| `eval-all` | 所有策略 vs baseline，排行榜 |
+| `eval --policy X [--repeat N]` | baseline vs X，写报告，打印 gate |
+| `eval-all [--repeat N]` | 所有策略 vs baseline，排行榜 |
 | `adopt --candidate X` | 读取最近报告并采纳；校验 checksum 与硬检查 |
 | `rollback` | 回到上一个 active |
 | `evolve --iterations N --seed S` | 有界随机搜索；`--save` 写回 `policies/`，`--adopt` 直接采纳 |
@@ -175,7 +195,8 @@ self-evolving-agent-lab/
 │   ├── v1_quiet.json
 │   ├── v2_eager.json            # 负对照
 │   └── v3_instructions_only.json # 负对照
-├── tests/              # 36 个离线测试
+├── .github/workflows/ci.yml      # CI（双仓库 checkout + 40 tests + gate smoke）
+├── tests/              # 40 个离线测试
 ├── docs/design.md      # 设计、威胁模型、扩展点
 ├── docs/benchmark.md   # 场景与判定细节
 └── .lab/               # 生成物（gitignored）：reports/state/candidates/tmp
@@ -187,14 +208,28 @@ self-evolving-agent-lab/
 
 | 策略 | 成功 | 唤醒 | Run | tokens | fitness | 结论 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `v0_baseline` | 6/6 | 15 | 22 | 68,108 | +511.49 | 基线 |
-| `v1_quiet` | 6/6 | **8** | 21 | 68,687 | **+514.11** | 采纳 |
-| `v2_eager` | 4/6 | 18 | 23 | 68,785 | +308.12 | 拒绝：成功回退 + 唤醒变多 |
-| `v3_instructions_only` | 6/6 | 15 | 22 | 68,825 | +510.77 | 拒绝：Mock 下指令惰性，无可测提升 |
+| `v0_baseline` | 6/6 | 15 | 22 | 67,267 | +512.33 | 基线 |
+| `v1_quiet` | 6/6 | **8** | 21 | 67,860 | **+514.44** | 采纳 |
+| `v2_eager` | 4/6 | 18 | 23 | 67,910 | +308.99 | 拒绝：成功回退 + 唤醒变多 |
+| `v3_instructions_only` | 6/6 | 15 | 22 | 67,989 | +511.61 | 拒绝：Mock 下指令惰性，无可测提升 |
 
-`v1_quiet` 把 7 次低价值唤醒换成摘要，成功率不变；fitness 只提升 2.62，属于“小而真实”的改进，不是碾压。这个尺度是有意的：**闸门不接受“看起来更忙”的策略。**
+`v1_quiet` 把 7 次低价值唤醒换成摘要，成功率不变；fitness 只提升约 2.1，属于“小而真实”的改进，不是碾压。这个尺度是有意的：**闸门不接受“看起来更忙”的策略。**
 
-运行间存在少量调度抖动（线程池顺序、批处理合并），tokens 可能有 ±0.5% 波动；fitness 阈值 +0.5 就是为此留的余量。生产使用应重复 N 次取均值，见 [`docs/design.md`](docs/design.md#确定性与方差)。
+### 确定性与重复
+
+harness 默认 `runtime_workers=1`，让 Worker Run 串行执行，去掉大部分线程池顺序噪声。即便如此，pump 批处理、后台 job、digest/timer 的相对时序仍会带来小抖动。
+
+`--repeat N` 会让每个场景跑 N 次：
+
+- 成功判定取**全部重复都通过**（保守）；
+- 指标取中位数；
+- 失败/超时/审批超预算任一出现，该场景判失败。
+
+```bash
+python3.11 -m evolve_lab eval --policy v1_quiet --repeat 3
+```
+
+一次 `repeat=1` 的结果不应被当作统计结论；生产使用应重复 N 次并看方差，见 [`docs/design.md`](docs/design.md#确定性与方差)。
 
 ---
 
@@ -211,13 +246,26 @@ self-evolving-agent-lab/
 
 ---
 
+## CI
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在每次 push / PR 时：
+
+- checkout 本仓库和 `suluo/always-on-agent` 到同级目录；
+- Python 3.12，先跑 `doctor`；
+- 跑 40 个离线测试；
+- 用 `eval --policy v1_quiet --repeat 2 --fail-on-reject` 做闸门冒烟。
+
+状态徽章在页面顶部。
+
+---
+
 ## 测试
 
 ```bash
 python3.11 -m unittest discover -s tests -v
 ```
 
-36 个测试：策略 schema/越界/禁止层、闸门的通过/回退/安全/无提升/唤醒增加、报告与状态回滚、CLI、场景定义，以及两个真实 harness 场景（noise、ambient）。
+40 个测试：策略 schema/越界/禁止层、闸门的通过/回退/安全/无提升/唤醒增加、报告唯一性与状态回滚、CLI、场景定义、重复合并与场景错误，以及两个真实 harness 场景（noise、ambient）。
 
 ---
 

@@ -13,7 +13,18 @@ stages, cheap waits and machine-checkable expectations.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Callable
+
+
+class Wait(str, Enum):
+    """How the harness waits after submitting a stage."""
+
+    NONE = "none"
+    TASK = "task"
+    APPROVAL_PENDING = "approval_pending"
+    QUIET = "quiet"
+    RECOVERED = "recovered"
 
 TERMINAL = {"done", "silent", "proposed", "failed"}
 
@@ -46,18 +57,13 @@ def ev(
 
 @dataclass(frozen=True)
 class Stage:
-    """A group of events submitted together, then waited on.
-
-    wait:
-      * ``none``      — submit and continue; the next stage is submitted too
-      * ``task``      — wait until the primary task exists
-      * ``approval``  — wait until an approval is pending (harness approves it)
-      * ``quiet``     — wait for intermediate quiescence (timers excluded)
-      * ``recovered`` — wait until the watchdog reports a recovery
-    """
+    """A group of events submitted together, then waited on."""
 
     events: tuple[dict[str, Any], ...]
-    wait: str = "none"
+    wait: Wait = Wait.NONE
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "wait", Wait(self.wait))
 
 
 @dataclass(frozen=True)
@@ -199,7 +205,7 @@ SCENARIOS: tuple[Scenario, ...] = (
         stages=(
             Stage(
                 (ev("im", "message", "im:team-checkout", "checkout-api", ALERT_TEXT, addressed=True, sender="Prometheus"),),
-                "approval_pending",
+                Wait.APPROVAL_PENDING,
             ),
             Stage(
                 (
@@ -208,7 +214,7 @@ SCENARIOS: tuple[Scenario, ...] = (
                     ev("im", "message", "im:team-checkout", None, "+1", sender="王五"),
                     ev("im", "message", "im:team-checkout", None, "已阅，辛苦了", sender="赵六"),
                 ),
-                "quiet",
+                Wait.QUIET,
             ),
             Stage(
                 (
@@ -229,7 +235,7 @@ SCENARIOS: tuple[Scenario, ...] = (
                         sender="ci-bot",
                     ),
                 ),
-                "quiet",
+                Wait.QUIET,
             ),
         ),
         check=_check_incident,
@@ -253,7 +259,7 @@ SCENARIOS: tuple[Scenario, ...] = (
                         sender="小王",
                     ),
                 ),
-                "task",
+                Wait.TASK,
             ),
             Stage(
                 (
@@ -266,7 +272,7 @@ SCENARIOS: tuple[Scenario, ...] = (
                         sender="产品-阿杜",
                     ),
                 ),
-                "quiet",
+                Wait.QUIET,
             ),
         ),
         check=_check_ambient,

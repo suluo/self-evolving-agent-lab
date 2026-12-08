@@ -38,6 +38,7 @@ def _harness(args: argparse.Namespace) -> Harness:
         HarnessConfig(
             speed=float(getattr(args, "speed", 40.0)),
             keep_workdirs=bool(getattr(args, "keep_workdirs", False)),
+            repeats=max(1, int(getattr(args, "repeat", 1))),
         )
     )
 
@@ -48,7 +49,7 @@ def _print_suite(title: str, suite: SuiteResult) -> None:
     print(f"  success {aggregate['success_count']}/{aggregate['scenarios']} · "
           f"fitness {aggregate['fitness']:+.2f} · runs {aggregate['totals']['runs']} · "
           f"wakeups {aggregate['totals']['wakeups']} · tokens {aggregate['totals']['tokens']} · "
-          f"{aggregate['totals']['duration_s']:.1f}s")
+          f"repeats {suite.repeats} · {aggregate['totals']['duration_s']:.1f}s")
     print(f"  {'scenario':<12} {'ok':<5} {'wake':>5} {'runs':>5} {'tokens':>7} "
           f"{'msgs':>5} {'appr':>5}")
     for row in suite.scenarios:
@@ -362,6 +363,12 @@ def build_parser() -> argparse.ArgumentParser:
     def add_common(p: argparse.ArgumentParser) -> None:
         p.add_argument("--speed", type=float, default=40.0, help="runtime time compression (default 40)")
         p.add_argument("--keep-workdirs", action="store_true", help="keep throw-away runtime state for debugging")
+        p.add_argument(
+            "--repeat",
+            type=int,
+            default=1,
+            help="run every scenario N times and merge medians (default 1)",
+        )
 
     init = sub.add_parser("init", help="create the generated directories and validate policies")
     init.set_defaults(func=cmd_init)

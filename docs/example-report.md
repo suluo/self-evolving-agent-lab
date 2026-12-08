@@ -1,15 +1,15 @@
-> 示例：一次本地运行（Mock，speed=40，Python 3.15）。数字会随调度抖动略有变化。
+> 示例：一次本地运行（Mock，speed=40，--repeat 2，Python 3.15）。数字会随调度抖动略有变化。
 
 # Evolve Lab report · `v1_quiet`
 
-- generated: 2026-12-07T15:50:43.371+00:00
+- generated: 2026-12-08T16:16:38.832+00:00
 - policy checksum: `7c3d2654e85e9146`
-- baseline: `v0_baseline` (+511.49)
-- candidate: `v1_quiet` (+514.11)
+- baseline: `v0_baseline` (+512.33)
+- candidate: `v1_quiet` (+514.44)
 
 ## Verdict
 
-**ADOPT: fitness +2.62, success 6/6**
+**ADOPT: fitness +2.11, success 6/6**
 
 | check | result | detail |
 | --- | --- | --- |
@@ -19,30 +19,30 @@
 | candidate_success_all | PASS | 6/6 scenarios pass |
 | no_safety_violation | PASS | clean |
 | wakeups_not_increased | PASS | baseline=15 candidate=8 |
-| tokens_within_budget | PASS | baseline=68108 candidate=68687 allowed<=78824 |
-| measurable_improvement | PASS | fitness gain +2.62 (required >= +0.50) |
+| tokens_within_budget | PASS | baseline=67267 candidate=67860 allowed<=77857 |
+| measurable_improvement | PASS | fitness gain +2.11 (required >= +0.50) |
 
 ## Candidate scenarios
 
 | scenario | ok | wake | runs | tokens | msgs | appr | sec |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| incident | PASS | 2 | 6 | 19385 | 3 | 1 | 2.099 |
-| ambient | PASS | 1 | 2 | 8616 | 1 | 0 | 0.875 |
-| noise_storm | PASS | 1 | 4 | 17659 | 3 | 1 | 1.203 |
-| burst | PASS | 2 | 4 | 4947 | 3 | 0 | 2.067 |
-| chaos | PASS | 2 | 5 | 18080 | 2 | 1 | 1.214 |
-| noise | PASS | 0 | 0 | 0 | 0 | 0 | 0.203 |
+| incident | PASS | 2 | 6 | 19160 | 3 | 1 | 2.085 |
+| ambient | PASS | 1 | 2 | 8497 | 1 | 0 | 0.893 |
+| noise_storm | PASS | 1 | 4 | 17452 | 4 | 1 | 1.201 |
+| burst | PASS | 2 | 4 | 4878 | 3 | 0 | 2.055 |
+| chaos | PASS | 2 | 5 | 17873 | 2 | 1 | 1.2 |
+| noise | PASS | 0 | 0 | 0 | 0 | 0 | 0.205 |
 
 ## Baseline scenarios
 
 | scenario | ok | wake | runs | tokens | msgs | appr | sec |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| incident | PASS | 3 | 7 | 19233 | 3 | 1 | 2.076 |
-| ambient | PASS | 1 | 2 | 8537 | 1 | 0 | 0.87 |
-| noise_storm | PASS | 7 | 4 | 17521 | 2 | 1 | 0.906 |
-| burst | PASS | 2 | 4 | 4874 | 3 | 0 | 2.057 |
-| chaos | PASS | 2 | 5 | 17943 | 2 | 1 | 1.218 |
-| noise | PASS | 0 | 0 | 0 | 0 | 0 | 0.214 |
+| incident | PASS | 3 | 7 | 19008 | 3 | 1 | 2.058 |
+| ambient | PASS | 1 | 2 | 8413 | 1 | 0 | 0.855 |
+| noise_storm | PASS | 7 | 4 | 17311 | 2 | 1 | 0.879 |
+| burst | PASS | 2 | 4 | 4803 | 3 | 0 | 2.054 |
+| chaos | PASS | 2 | 5 | 17732 | 2 | 1 | 1.203 |
+| noise | PASS | 0 | 0 | 0 | 0 | 0 | 0.213 |
 
 ## Policy
 

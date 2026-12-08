@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EVOLVE_LAB_HOME: ${{ runner.temp }}/evolve-lab
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Check out the lab
+        uses: actions/checkout@v4
+        with:
+          path: lab
+
+      - name: Check out the runtime
+        uses: actions/checkout@v4
+        with:
+          repository: suluo/always-on-agent
+          path: always-on-agent
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Doctor
+        working-directory: lab
+        run: python -m evolve_lab doctor
+
+      - name: Unit tests
+        working-directory: lab
+        run: python -m unittest discover -s tests -v
+
+      - name: Gate smoke (two repeats)
+        working-directory: lab
+        run: python -m evolve_lab eval --policy v1_quiet --repeat 2 --no-save --fail-on-reject

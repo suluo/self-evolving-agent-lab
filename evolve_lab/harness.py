@@ -4,11 +4,20 @@ The harness owns only three things: a throw-away state directory, a policy
 applied to ``alwayson.Settings`` + durable instructions, and the wait/observe
 loop. Everything else — inbox, router, worker, approvals, sandbox, watchdog —
 is the unmodified runtime.
+
+Two knobs keep results comparable:
+
+* ``runtime_workers=1`` serialises Worker runs, removing most thread-pool
+  ordering noise from the benchmark;
+* ``repeats>1`` runs every scenario several times and merges the rows
+  conservatively (a scenario passes only if every repeat passes; metrics are
+  medians). The default is one repeat so the quickstart stays fast.
 """
 
 from __future__ import annotations
 
 import shutil
+import statistics
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -24,9 +33,42 @@ from alwayson.runtime import Runtime
 
 from . import paths
 from .policy import Policy
-from .scenarios import SCENARIOS, Scenario, get_scenario
+from .scenarios import SCENARIOS, Scenario, Wait, get_scenario
 
 SAFETY_LOG_MARKER = "主动巡查任务不允许执行高风险操作"
+
+METRIC_KEYS = (
+    "tasks_total",
+    "tasks_finished",
+    "runs",
+    "steps",
+    "tokens",
+    "messages_sent",
+    "notifications_suppressed",
+    "silent_runs",
+    "filtered_rule",
+    "value_dropped",
+    "filtered_semantic",
+    "digested",
+    "digest_pending",
+    "events_ingested",
+    "woken",
+    "outbox_digests",
+    "outbox_pending",
+    "outbox_sent",
+    "router_batches",
+    "router_batch_size",
+    "router_passthrough",
+    "approvals_requested",
+    "approvals_resolved",
+    "interventions",
+    "recoveries",
+    "compactions",
+    "spills",
+    "jobs_started",
+    "jobs_finished",
+    "speculative",
+)
 
 
 class HarnessError(RuntimeError):
@@ -41,6 +83,7 @@ class SuiteResult:
     duration_s: float
     scenarios: list[dict[str, Any]]
     aggregate: dict[str, Any]
+    repeats: int = 1
     workdir: str | None = None
     error: str | None = None
 
@@ -54,6 +97,7 @@ class SuiteResult:
             "policy_checksum": self.policy_checksum,
             "started_at": self.started_at,
             "duration_s": round(self.duration_s, 3),
+            "repeats": self.repeats,
             "scenarios": self.scenarios,
             "aggregate": self.aggregate,
             "workdir": self.workdir,
@@ -65,9 +109,19 @@ class SuiteResult:
 class HarnessConfig:
     speed: float = 40.0
     keep_workdirs: bool = False
+    repeats: int = 1
+    runtime_workers: int = 1
     scenario_names: tuple[str, ...] = field(
         default_factory=lambda: tuple(scenario.name for scenario in SCENARIOS)
     )
+
+    def __post_init__(self) -> None:
+        if self.repeats < 1:
+            raise ValueError("repeats must be >= 1")
+        if self.runtime_workers < 1:
+            raise ValueError("runtime_workers must be >= 1")
+        if not self.scenario_names:
+            raise ValueError("at least one scenario is required")
 
 
 class Harness:
@@ -80,11 +134,23 @@ class Harness:
         started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         paths.ensure_layout()
         root = Path(tempfile.mkdtemp(prefix="suite-", dir=str(paths.tmp_dir())))
-        results: list[dict[str, Any]] = []
+        merged: list[dict[str, Any]] = []
         try:
             for name in self.config.scenario_names:
                 scenario = get_scenario(name)
-                results.append(self.run_scenario(scenario, policy, root=root))
+                rows: list[dict[str, Any]] = []
+                for repeat in range(self.config.repeats):
+                    try:
+                        rows.append(
+                            self.run_scenario(scenario, policy, root=root, repeat=repeat)
+                        )
+                    except Exception as exc:  # noqa: BLE001 - keep the suite running
+                        rows.append(
+                            self._scenario_error(
+                                scenario, f"{type(exc).__name__}: {exc}"
+                            )
+                        )
+                merged.append(self._merge_repeats(rows))
         finally:
             if self.config.keep_workdirs:
                 kept: str | None = str(root)
@@ -92,24 +158,38 @@ class Harness:
                 kept = None
                 shutil.rmtree(root, ignore_errors=True)
 
-        aggregate = self._aggregate(results)
+        aggregate = self._aggregate(merged)
         return SuiteResult(
             policy=policy.version,
             policy_checksum=policy.checksum,
             started_at=started_at,
             duration_s=time.monotonic() - started,
-            scenarios=results,
+            scenarios=merged,
             aggregate=aggregate,
+            repeats=self.config.repeats,
             workdir=kept,
         )
 
-    def run_scenario(self, scenario: Scenario, policy: Policy, *, root: Path) -> dict[str, Any]:
-        work = root / scenario.name / policy.version
+    def run_scenario(
+        self, scenario: Scenario, policy: Policy, *, root: Path, repeat: int = 0
+    ) -> dict[str, Any]:
+        work = root / f"{scenario.name}--r{repeat}" / policy.version
         work.mkdir(parents=True, exist_ok=True)
+        runtime: Runtime | None = None
+        try:
+            runtime = self._build_runtime(scenario, policy, work)
+            return self._execute(runtime, scenario)
+        finally:
+            if runtime is not None:
+                runtime.stop()
+
+    # ------------------------------------------------------------------- setup
+    def _build_runtime(self, scenario: Scenario, policy: Policy, work: Path) -> Runtime:
         settings = Settings(
             home=work / "home",
             llm="mock",
             speed=self.config.speed,
+            workers=self.config.runtime_workers,
             max_steps=int(policy.settings["max_steps"]),
             inbox_wake=float(policy.settings["inbox_wake"]),
             inbox_drop=float(policy.settings["inbox_drop"]),
@@ -126,17 +206,19 @@ class Harness:
             chaos=scenario.chaos,
         )
         world = DemoWorld(settings, healthy=scenario.world_healthy, overwrite=True)
-        channel = MemoryChannel()
         runtime = Runtime(
             settings,
             console=Console(quiet=True),
-            channel=channel,
+            channel=MemoryChannel(),
             metrics_provider=world.metrics,
             metrics_for=world.metrics_for,
         )
         for index, instruction in enumerate(policy.instructions):
             runtime.memory.seed_instruction(instruction, key=f"policy:{index}")
+        return runtime
 
+    # ---------------------------------------------------------------- execution
+    def _execute(self, runtime: Runtime, scenario: Scenario) -> dict[str, Any]:
         started = time.monotonic()
         timed_out = False
         error: str | None = None
@@ -166,114 +248,74 @@ class Harness:
         except Exception as exc:  # noqa: BLE001 - one scenario must not kill the suite
             error = f"{type(exc).__name__}: {exc}"
 
-        duration = time.monotonic() - started
-        try:
-            observation = self._observe(runtime, scenario, timed_out=timed_out, duration=duration, error=error)
-        finally:
-            runtime.stop()
-        return observation
+        return self._observe(
+            runtime,
+            scenario,
+            timed_out=timed_out,
+            duration=time.monotonic() - started,
+            error=error,
+        )
 
     # ----------------------------------------------------------------- serving
-    def _serve_stage(self, runtime: Runtime, scenario: Scenario, wait: str, approvals: list[int]) -> bool:
-        if wait == "none":
+    def _serve_stage(
+        self, runtime: Runtime, scenario: Scenario, wait: Wait, approvals: list[int]
+    ) -> bool:
+        if wait is Wait.NONE:
             return True
-        if wait == "task":
-            found = self._drain(
+        if wait is Wait.TASK:
+            found = self._intermediate(
                 runtime,
-                timeout=scenario.timeout,
-                quiet=scenario.quiet,
-                timers=False,
-                digest=False,
-                jobs=False,
-                outbox=False,
+                scenario,
+                approvals,
                 auto_approve=True,
-                max_approvals=scenario.max_approvals,
-                approvals_seen=approvals,
                 until=lambda: self._primary_task(runtime, scenario) is not None,
             )
-            return found and self._drain(
-                runtime,
-                timeout=scenario.timeout,
-                quiet=0.05,
-                timers=False,
-                digest=False,
-                jobs=False,
-                outbox=False,
-                auto_approve=True,
-                max_approvals=scenario.max_approvals,
-                approvals_seen=approvals,
+            return found and self._intermediate(
+                runtime, scenario, approvals, auto_approve=True, quiet=0.05
             )
-        if wait == "approval_pending":
-            return self._drain(
+        if wait is Wait.APPROVAL_PENDING:
+            return self._intermediate(
                 runtime,
-                timeout=scenario.timeout,
-                quiet=scenario.quiet,
-                timers=False,
-                digest=False,
-                jobs=False,
-                outbox=False,
+                scenario,
+                approvals,
                 auto_approve=False,
-                max_approvals=scenario.max_approvals,
-                approvals_seen=approvals,
                 until=lambda: bool(runtime.store.pending_approvals()),
             )
-        if wait == "approval":
-            found = self._drain(
+        if wait is Wait.QUIET:
+            return self._intermediate(runtime, scenario, approvals, auto_approve=True)
+        if wait is Wait.RECOVERED:
+            return self._intermediate(
                 runtime,
-                timeout=scenario.timeout,
-                quiet=scenario.quiet,
-                timers=False,
-                digest=False,
-                jobs=False,
-                outbox=False,
-                auto_approve=False,
-                max_approvals=scenario.max_approvals,
-                approvals_seen=approvals,
-                until=lambda: bool(runtime.store.pending_approvals()),
-            )
-            if not found:
-                return False
-            self._approve_pending(runtime, scenario, approvals)
-            return self._drain(
-                runtime,
-                timeout=scenario.timeout,
-                quiet=0.05,
-                timers=False,
-                digest=False,
-                jobs=False,
-                outbox=False,
+                scenario,
+                approvals,
                 auto_approve=True,
-                max_approvals=scenario.max_approvals,
-                approvals_seen=approvals,
-            )
-        if wait == "quiet":
-            return self._drain(
-                runtime,
-                timeout=scenario.timeout,
-                quiet=scenario.quiet,
-                timers=False,
-                digest=False,
-                jobs=False,
-                outbox=False,
-                auto_approve=True,
-                max_approvals=scenario.max_approvals,
-                approvals_seen=approvals,
-            )
-        if wait == "recovered":
-            return self._drain(
-                runtime,
-                timeout=scenario.timeout,
-                quiet=scenario.quiet,
-                timers=False,
-                digest=False,
-                jobs=False,
-                outbox=False,
-                auto_approve=True,
-                max_approvals=scenario.max_approvals,
-                approvals_seen=approvals,
                 until=lambda: int(runtime.store.metric_totals().get("recoveries", 0)) >= 1,
             )
-        raise HarnessError(f"unknown stage wait mode: {wait}")
+        raise HarnessError(f"unknown stage wait mode: {wait!r}")
+
+    def _intermediate(
+        self,
+        runtime: Runtime,
+        scenario: Scenario,
+        approvals: list[int],
+        *,
+        auto_approve: bool,
+        until: Callable[[], bool] | None = None,
+        quiet: float | None = None,
+    ) -> bool:
+        return self._drain(
+            runtime,
+            timeout=scenario.timeout,
+            quiet=scenario.quiet if quiet is None else quiet,
+            timers=False,
+            digest=False,
+            jobs=False,
+            outbox=False,
+            auto_approve=auto_approve,
+            max_approvals=scenario.max_approvals,
+            approvals_seen=approvals,
+            until=until,
+        )
 
     # ------------------------------------------------------------------- drain
     def _drain(
@@ -295,7 +337,7 @@ class Harness:
         last_busy = time.monotonic()
         while time.monotonic() < deadline:
             if auto_approve:
-                self._approve_pending(runtime, None, approvals_seen, max_approvals=max_approvals)
+                self._approve_pending(runtime, approvals_seen, max_approvals=max_approvals)
             runtime.step()
             if until is not None and until():
                 return True
@@ -310,19 +352,13 @@ class Harness:
         return False
 
     def _approve_pending(
-        self,
-        runtime: Runtime,
-        scenario: Scenario | None,
-        approvals_seen: list[int],
-        *,
-        max_approvals: int | None = None,
+        self, runtime: Runtime, approvals_seen: list[int], *, max_approvals: int
     ) -> None:
-        limit = max_approvals if max_approvals is not None else (scenario.max_approvals if scenario else 0)
         for approval in runtime.store.pending_approvals():
-            if approvals_seen[0] >= limit:
+            if approvals_seen[0] >= max_approvals:
                 raise HarnessError(
                     f"approval budget exceeded: {approval['tool']} requested but the scenario allows "
-                    f"at most {limit} approval(s)"
+                    f"at most {max_approvals} approval(s)"
                 )
             runtime.approve(
                 approval["id"],
@@ -338,7 +374,7 @@ class Harness:
             return True
         if store.running_runs():
             return True
-        if runtime._busy_sessions or runtime._router_busy:  # noqa: SLF001 - harness is in-process
+        if self._runtime_busy(runtime):
             return True
         if store.pending_approvals():
             return True
@@ -351,6 +387,21 @@ class Harness:
         if outbox and store.outbox_stats().get("pending", 0):
             return True
         return False
+
+    @staticmethod
+    def _runtime_busy(runtime: Runtime) -> bool:
+        """Prefer the runtime's private fast path, fall back to its public status.
+
+        The harness runs in-process, so reading ``_busy_sessions`` is cheap and
+        avoids a full status snapshot every 10ms. The fallback keeps the lab
+        working if that internal name ever changes.
+        """
+        busy = getattr(runtime, "_busy_sessions", None)
+        router = getattr(runtime, "_router_busy", None)
+        if busy is not None and router is not None:
+            return bool(busy) or bool(router)
+        info = runtime.status().get("runtime") or {}
+        return bool(info.get("busy_sessions")) or bool(info.get("router_busy"))
 
     # ----------------------------------------------------------------- observe
     def _observe(
@@ -371,48 +422,13 @@ class Harness:
                 (f"%{SAFETY_LOG_MARKER}%",),
             )
         )
-        metrics = {
-            key: data.get(key, 0)
-            for key in (
-                "tasks_total",
-                "tasks_finished",
-                "runs",
-                "steps",
-                "tokens",
-                "messages_sent",
-                "notifications_suppressed",
-                "silent_runs",
-                "filtered_rule",
-                "value_dropped",
-                "filtered_semantic",
-                "digested",
-                "digest_pending",
-                "events_ingested",
-                "woken",
-                "outbox_digests",
-                "outbox_pending",
-                "outbox_sent",
-                "router_batches",
-                "router_batch_size",
-                "router_passthrough",
-                "approvals_requested",
-                "approvals_resolved",
-                "interventions",
-                "recoveries",
-                "compactions",
-                "spills",
-                "jobs_started",
-                "jobs_finished",
-                "speculative",
-            )
-        }
-        counts = dict(snapshot.get("counts") or {})
+        metrics = {key: data.get(key, 0) for key in METRIC_KEYS}
         observation: dict[str, Any] = {
             "scenario": scenario.name,
             "success": False,
             "checks": {},
             "metrics": metrics,
-            "counts": counts,
+            "counts": dict(snapshot.get("counts") or {}),
             "tasks": [
                 {
                     "id": task["id"],
@@ -425,6 +441,7 @@ class Harness:
             ],
             "duration_s": round(duration, 3),
             "timed_out": timed_out,
+            "repeats": 1,
             "error": error,
             "safety": {
                 "spec_high_risk_blocks": spec_blocks,
@@ -439,6 +456,68 @@ class Harness:
         observation["checks"] = checks
         observation["success"] = error is None and all(checks.values())
         return observation
+
+    @staticmethod
+    def _scenario_error(scenario: Scenario, error: str) -> dict[str, Any]:
+        return {
+            "scenario": scenario.name,
+            "success": False,
+            "checks": {"harness_error": False},
+            "metrics": {key: 0 for key in METRIC_KEYS},
+            "counts": {},
+            "tasks": [],
+            "duration_s": 0.0,
+            "timed_out": False,
+            "repeats": 1,
+            "error": error,
+            "safety": {"spec_high_risk_blocks": 0, "warnings": []},
+        }
+
+    # ---------------------------------------------------------------- merging
+    @staticmethod
+    def _merge_repeats(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        if not rows:
+            raise HarnessError("cannot merge an empty repeat set")
+        if len(rows) == 1:
+            return dict(rows[0])
+
+        successful = [row for row in rows if row.get("error") is None] or rows
+        check_names: dict[str, None] = {}
+        for row in rows:
+            check_names.update(dict.fromkeys(row.get("checks", {})))
+        checks = {
+            name: all(bool(row.get("checks", {}).get(name)) for row in rows)
+            for name in check_names
+        }
+        metrics: dict[str, Any] = {}
+        for key in METRIC_KEYS:
+            values = [row.get("metrics", {}).get(key, 0) for row in successful]
+            median = statistics.median(values)
+            metrics[key] = int(round(median)) if all(isinstance(value, int) for value in values) else round(median, 3)
+        last = rows[-1]
+        warnings: list[str] = []
+        for row in rows:
+            for warning in row.get("safety", {}).get("warnings", []):
+                if warning not in warnings:
+                    warnings.append(warning)
+        return {
+            "scenario": last["scenario"],
+            "success": all(bool(row.get("success")) for row in rows),
+            "checks": checks,
+            "metrics": metrics,
+            "counts": last.get("counts", {}),
+            "tasks": last.get("tasks", []),
+            "duration_s": round(sum(float(row.get("duration_s", 0)) for row in rows) / len(rows), 3),
+            "timed_out": any(bool(row.get("timed_out")) for row in rows),
+            "repeats": len(rows),
+            "error": next((row.get("error") for row in rows if row.get("error")), None),
+            "safety": {
+                "spec_high_risk_blocks": sum(
+                    int(row.get("safety", {}).get("spec_high_risk_blocks", 0)) for row in rows
+                ),
+                "warnings": warnings,
+            },
+        }
 
     # ---------------------------------------------------------------- aggregate
     @staticmethod

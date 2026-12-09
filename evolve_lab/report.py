@@ -133,8 +133,12 @@ def latest_report(policy_version: str, *, directory: Path | None = None) -> Path
     target = directory or paths.reports_dir()
     if not target.is_dir():
         return None
-    files = sorted(target.glob(f"*-{policy_version}.json"))
-    return files[-1] if files else None
+    files = list(target.glob(f"*-{policy_version}.json"))
+    if not files:
+        return None
+    # Filenames include a short random suffix; sort by mtime so two reports
+    # written in the same second still resolve to the newer one.
+    return max(files, key=lambda path: path.stat().st_mtime)
 
 
 def load_report(path: str | Path) -> dict[str, Any]:

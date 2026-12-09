@@ -316,7 +316,11 @@ def cmd_status(args: argparse.Namespace) -> int:
         for row in reversed(history):
             print(f"  {row.get('adopted_at') or row.get('at')}  {row.get('action')}  "
                   f"{row.get('version') or row.get('to') or ''}")
-    reports = sorted(paths.reports_dir().glob("*.md"))[-5:] if paths.reports_dir().is_dir() else []
+    reports = (
+        sorted(paths.reports_dir().glob("*.md"), key=lambda path: path.stat().st_mtime)[-5:]
+        if paths.reports_dir().is_dir()
+        else []
+    )
     if reports:
         print("\nrecent reports")
         for path in reversed(reports):

@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      EVOLVE_LAB_HOME: ${{ runner.temp }}/evolve-lab
+      EVOLVE_LAB_HOME: ${{ github.workspace }}/lab/.lab
       PYTHONUNBUFFERED: "1"
     steps:
       - name: Check out the lab
